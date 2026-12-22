@@ -3,7 +3,7 @@
    برنامج محل قطع غيار سيارات - يعمل بدون إنترنت (PWA)
    ============================================================ */
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 
 /* ---------------- helpers ---------------- */
 const $  = (s, r = document) => r.querySelector(s);
@@ -255,6 +255,7 @@ function shell(page) {
     (page.nonav ? '' : tabbar()) + (page.fab || '');
 }
 function render() {
+  if (_blocked) { renderBlocked(); return; }
   const _act = actState();
   if (!_act.ok) { renderActivation(); return; }
   if (!state) { renderAuth(); return; }
@@ -1873,6 +1874,59 @@ ACT.copyDev = () => {
   } else { toast('كود الجهاز: ' + t, 'ok'); }
 };
 
+/* ---------------- قفل الجهاز عن بعد (قائمة الأجهزة الموقوفة) ---------------- */
+const BLOCK_FILE = 'blocked.json';
+const BLOCK_STORE = 'ti_block_v1';
+const BLOCK_TTL = 3 * 60000;
+let _blocked = false;
+
+function blockCache() { try { return JSON.parse(localStorage.getItem(BLOCK_STORE) || 'null'); } catch (e) { return null; } }
+function blockSet(v) {
+  try { localStorage.setItem(BLOCK_STORE, JSON.stringify({ blocked: !!v, at: Date.now() })); } catch (e) {}
+}
+async function checkBlock(force) {
+  const c = blockCache();
+  if (!force && c && (Date.now() - Number(c.at || 0)) < BLOCK_TTL) { _blocked = !!c.blocked; return _blocked; }
+  if (!navigator.onLine) { _blocked = c ? !!c.blocked : false; return _blocked; }
+  let timer = null;
+  try {
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    if (ctrl) timer = setTimeout(() => ctrl.abort(), 3500);
+    const r = await fetch(BLOCK_FILE + '?t=' + Date.now(), ctrl ? { cache: 'no-store', signal: ctrl.signal } : { cache: 'no-store' });
+    if (timer) clearTimeout(timer);
+    if (!r.ok) throw new Error('status ' + r.status);
+    const j = await r.json();
+    const list = Array.isArray(j && j.devices) ? j.devices.map(x => actClean(x)) : [];
+    const mine = deviceCode();
+    _blocked = list.indexOf(mine) >= 0;
+    blockSet(_blocked);
+    return _blocked;
+  } catch (e) {
+    if (timer) clearTimeout(timer);
+    /* الشبكة وقعت أو الملف مش موجود: مش بنقفل حد بسبب كده */
+    _blocked = c ? !!c.blocked : false;
+    return _blocked;
+  }
+}
+function renderBlocked() {
+  const code = deviceCode();
+  $('#app').innerHTML = '<div class="auth"><div class="box">' +
+    '<img src="icons/icon-192.png" class="logo" alt="">' +
+    '<h1>البرنامج موقوف</h1><div class="sub">الجهاز ده متوقف مؤقتًا</div>' +
+    '<div class="panel">' +
+    '<p class="hint" style="margin:0 0 12px">البرنامج مش شغال على الجهاز ده دلوقتي. كلم المورد عشان يتفعل تاني.</p>' +
+    '<div class="devcode">' + code.slice(0, 4) + '-' + code.slice(4) + '</div>' +
+    '<button class="btn btn-primary btn-block mt12" data-act="retryBlock">حاول تاني</button>' +
+    '</div>' +
+    '<p class="hint center" style="margin-top:16px">لو لسه متوقف، ابعت كود الجهاز للمورد.</p>' +
+    '</div></div>';
+}
+ACT.retryBlock = async () => {
+  toast('بنتأكد...', 'ok');
+  const b = await checkBlock(true);
+  if (!b) render(); else toast('الجهاز لسه متوقف', 'bad');
+};
+
 const SCREENS = {
   home, more, inventory, item, itemNew: itemForm, itemEdit: itemForm, compat,
   sell, checkout, invoice, sales, purchases, purchaseNew, purchase,
@@ -1892,10 +1946,12 @@ const SCREENS = {
     }
   } catch (e) { console.error('boot', e); }
   if (state && state.settings && state.settings.theme === 'dark') document.body.classList.add('dark');
+  await checkBlock(false);
   parseRoute();
   render();
   setInterval(() => { if (!actState().ok) render(); }, 15000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !actState().ok) render(); });
+  setInterval(async () => { const now = await checkBlock(true); if (now) render(); }, BLOCK_TTL);
+  document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkBlock(false); if (_blocked || !actState().ok) render(); });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     const regSW = () => navigator.serviceWorker.register('sw.js').catch(() => {});
     if (document.readyState === 'complete') regSW(); else window.addEventListener('load', regSW);
