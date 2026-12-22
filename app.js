@@ -3,7 +3,7 @@
    برنامج محل قطع غيار سيارات - يعمل بدون إنترنت (PWA)
    ============================================================ */
 'use strict';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 
 /* ---------------- helpers ---------------- */
 const $  = (s, r = document) => r.querySelector(s);
@@ -325,7 +325,8 @@ function renderAuth() {
     '<div class="panel">' +
     '<p class="hint" style="margin:0 0 14px">اعمل حساب المالك الأول. الحساب ده بيشوف كل حاجة: أسعار الشراء والأرباح والتقارير. بعد كده تقدر تعمل حسابات للكاشير من الإعدادات.</p>' +
     '<form data-form="setup" autocomplete="off">' +
-    '<div class="field"><label>اسم المحل</label><input class="input" name="shop" value="تيتانيوم لقطع الغيار" required></div>' +
+    '<div class="field"><label>اسم المحل (هو اللي يظهر في الفاتورة)</label><input class="input" name="shop" placeholder="مثال: محلات النور لقطع الغيار" required></div>' +
+    '<div class="field"><label>تليفون المحل (اختياري - يظهر في الفاتورة)</label><input class="input" name="phone" inputmode="tel" placeholder="مثال: 01012345678"></div>' +
     '<div class="field"><label>اسمك</label><input class="input" name="name" placeholder="مثال: محمد" required></div>' +
     '<div class="field"><label>اسم المستخدم</label><input class="input" name="username" placeholder="مثال: owner" autocapitalize="none" required></div>' +
     '<div class="field"><label>كلمة السر (6 حروف أو أكتر)</label><input class="input" name="password" type="password" minlength="6" required></div>' +
@@ -362,6 +363,7 @@ FORMS.setup = async f => {
   const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'جاري الإنشاء...';
   const h = await mkHash(d.password);
   state = emptyState(d.shop.trim());
+  state.shop.phone = (d.phone || '').trim();
   state.users.push({ id: uid('u'), name: d.name.trim(), username: d.username.trim().toLowerCase(), role: 'owner', salt: h.salt, hash: h.hash, alg: h.alg, active: true, createdAt: nowISO() });
   await dbSet(state);
   curUser = state.users[0];
@@ -1076,13 +1078,18 @@ function invoice() {
 ACT.printInv = id => {
   const s = state.sales.find(x => x.id === id); if (!s) return;
   $('#printRoot').innerHTML = invoiceHTML(s);
-  setTimeout(() => { window.print(); }, 60);
+  /* عنوان الصفحة بيظهر في رأس الطباعة/الـPDF - لازم يكون اسم المحل مش اسم البرنامج */
+  const prevTitle = document.title;
+  document.title = (state.shop.name || 'فاتورة') + ' - فاتورة ' + s.no;
+  const restore = () => { document.title = prevTitle; window.removeEventListener('afterprint', restore); };
+  window.addEventListener('afterprint', restore);
+  setTimeout(() => { window.print(); setTimeout(restore, 60000); }, 60);
 };
 function invoiceHTML(s) {
   const shop = state.shop;
   return '<div class="inv"><div class="inv-head"><div><div class="inv-shop">' + esc(shop.name) + '</div>' +
-    '<div class="inv-sub">' + esc(shop.phone || '') + (shop.address ? ' · ' + esc(shop.address) : '') + '</div></div>' +
-    '<div class="inv-no">فاتورة رقم <b>' + s.no + '</b><br>' + fmtDT(s.at) + '<br>' + esc(s.userName || '') + '</div></div>' +
+    '<div class="inv-sub">' + (shop.phone ? 'ت: ' + esc(shop.phone) : '') + (shop.phone && shop.address ? ' · ' : '') + (shop.address ? esc(shop.address) : '') + '</div></div>' +
+    '<div class="inv-no">فاتورة رقم <b>' + s.no + '</b><br>' + fmtDT(s.at) + '<br>' + (s.userName ? 'البائع: ' + esc(s.userName) : '') + '</div></div>' +
     '<div class="inv-meta">العميل: <b>' + esc(s.customerName) + '</b> · ' + (s.type === 'credit' ? 'آجل' : 'نقدي') + '</div>' +
     '<table class="inv-t"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>' +
     s.lines.map(l => '<tr><td>' + esc(l.nameAr) + (l.partNo ? '<div style="font-size:10px;color:#666"><bdi dir="ltr">' + esc(l.partNo) + '</bdi></div>' : '') + '</td><td>' + (l.qty - (l.returned || 0)) + '</td><td>' + fmtN(l.price) + '</td><td>' + fmtN(lineNet(l)) + '</td></tr>').join('') +
@@ -1093,11 +1100,12 @@ function invoiceHTML(s) {
     '<div class="inv-foot">' + esc(shop.note || 'شكرًا لتعاملكم معنا') + '</div></div>';
 }
 function invoiceText(s) {
-  let t = '*' + state.shop.name + '*\nفاتورة رقم ' + s.no + '\n' + fmtDT(s.at) + '\nالعميل: ' + s.customerName + '\n----------------\n';
+  const shop = state.shop;
+  let t = '*' + shop.name + '*' + (shop.phone ? '\nت: ' + shop.phone : '') + '\nفاتورة رقم ' + s.no + '\n' + fmtDT(s.at) + '\n' + (s.userName ? 'البائع: ' + s.userName + '\n' : '') + 'العميل: ' + s.customerName + '\n----------------\n';
   s.lines.forEach(l => { t += l.nameAr + ' × ' + (l.qty - (l.returned || 0)) + ' = ' + fmtN(lineNet(l)) + ' ج.م\n'; });
   t += '----------------\nالإجمالي: ' + fmtN(saleTotal(s)) + ' ج.م\n';
   if (s.type === 'credit') t += 'المدفوع: ' + fmtN(s.paid) + ' ج.م\nالباقي: ' + fmtN(saleOwed(s)) + ' ج.م\n';
-  t += '\n' + (state.shop.note || 'شكرًا لتعاملكم معنا');
+  t += '\n' + (shop.note || 'شكرًا لتعاملكم معنا');
   return t;
 }
 ACT.waInv = id => {
