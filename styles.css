@@ -249,3 +249,5 @@ textarea{min-height:74px;resize:vertical}
 .addbtn svg{width:20px;height:20px}
 .chip svg{width:16px;height:16px}
 bdi{unicode-bidi:isolate}
+
+.devcode{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:4px;text-align:center;padding:14px 10px;border:1px dashed #8b93a1;border-radius:12px;background:#f6f8fa;color:#0f172a;user-select:all;direction:ltr}

@@ -3,7 +3,7 @@
    برنامج محل قطع غيار سيارات - يعمل بدون إنترنت (PWA)
    ============================================================ */
 'use strict';
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 
 /* ---------------- helpers ---------------- */
 const $  = (s, r = document) => r.querySelector(s);
@@ -255,6 +255,8 @@ function shell(page) {
     (page.nonav ? '' : tabbar()) + (page.fab || '');
 }
 function render() {
+  const _act = actState();
+  if (!_act.ok) { renderActivation(); return; }
   if (!state) { renderAuth(); return; }
   if (!curUser) { renderLogin(); return; }
   if (!allowed(route.name)) { toast('الشاشة دي للمالك بس', 'bad'); route.name = 'home'; route.id = null; location.replace('#/home'); }
@@ -1548,6 +1550,8 @@ function settings() {
 
     '<div class="card"><div class="card-t">عن البرنامج</div>' +
     '<div class="kv"><span class="k">الإصدار</span><span class="v">' + APP_VERSION + '</span></div>' +
+    '<div class="kv"><span class="k">كود الجهاز</span><span class="v" dir="ltr" style="font-family:monospace">' + deviceCode().slice(0, 4) + '-' + deviceCode().slice(4) + '</span></div>' +
+    '<div class="kv"><span class="k">التفعيل</span><span class="v">' + actLabel() + '</span></div>' +
     '<div class="kv"><span class="k">الحساب</span><span class="v">' + esc(curUser.name) + ' · ' + (o ? 'مالك' : 'كاشير') + '</span></div>' +
     '<div class="kv"><span class="k">عدد الأصناف</span><span class="v">' + state.items.length + '</span></div>' +
     '<div class="kv"><span class="k">عدد الفواتير</span><span class="v">' + state.sales.length + '</span></div>' +
@@ -1664,6 +1668,211 @@ FORMS.changePw = async f => {
 /* ============================================================
    الشاشات والتشغيل
    ============================================================ */
+/* ============================================================
+   تفعيل الجهاز
+   ============================================================ */
+/* ============================================================
+   تفعيل الجهاز - نفس الكود بالظبط في ملف keygen (لازم يفضلوا متطابقين)
+   أنواع التفعيل: M = دقيقة · D = يوم · Y = سنة · X = مدى الحياة
+   ============================================================ */
+const ACT_SECRET = 'TP-TITANIUM-PARTS-2026-K7Q9F3M2XW';
+const ACT_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const ACT_EPOCH = Date.UTC(2024, 0, 1);
+const ACT_MIN = 60000;
+
+function actSha256(msg) {
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bytes = [];
+  for (let i = 0; i < msg.length; i++) {
+    let c = msg.charCodeAt(i);
+    if (c < 128) bytes.push(c);
+    else if (c < 2048) { bytes.push(192 | (c >> 6), 128 | (c & 63)); }
+    else { bytes.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63)); }
+  }
+  const len = bytes.length;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  const bits = len * 8;
+  bytes.push(0, 0, 0, 0, (bits >>> 24) & 255, (bits >>> 16) & 255, (bits >>> 8) & 255, bits & 255);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < bytes.length; off += 64) {
+    const w = new Array(64);
+    for (let i = 0; i < 16; i++) {
+      w[i] = (bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3];
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[i] + w[i]) | 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const mj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + mj) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0;
+      d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+  }
+  const out = [];
+  H.forEach(v => { out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255); });
+  return out;
+}
+
+function actB32(bytes) {
+  let bits = 0, val = 0, out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    val = (val << 8) | bytes[i];
+    bits += 8;
+    while (bits >= 5) { out += ACT_ALPHA[(val >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += ACT_ALPHA[(val << (5 - bits)) & 31];
+  return out;
+}
+
+function actNum(n, len) {
+  let s = '';
+  for (let i = len - 1; i >= 0; i--) { s += ACT_ALPHA[Math.floor(n / Math.pow(32, i)) % 32]; }
+  return s;
+}
+function actNumDec(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) n = n * 32 + ACT_ALPHA.indexOf(s[i]);
+  return n;
+}
+/* الدقايق من 1 يناير 2024 - ثابت في التطبيق وفي الkeygen */
+function actNowMin() { return Math.floor((Date.now() - ACT_EPOCH) / ACT_MIN); }
+
+/* يشيل الشرطات والمسافات ويصلح O/I/L اللي الناس بتغلط فيهم */
+function actClean(s) {
+  return String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+}
+function actSig(deviceCode, payload) {
+  return actB32(actSha256(ACT_SECRET + '|' + deviceCode + '|' + payload)).slice(0, 6);
+}
+/* يولّد كود تفعيل: dur = M / D / Y / X و expMin = دقايق الانتهاء من 1 يناير 2024 */
+function actMake(deviceCode, dur, expMin) {
+  const payload = dur + actNum(dur === 'X' ? 0 : expMin, 6);
+  return payload + actSig(deviceCode, payload);
+}
+/* يقرأ ويتحقق من كود التفعيل لجهاز معين */
+function actParse(code, deviceCode) {
+  const c = actClean(code);
+  if (c.length !== 13) return { err: 'كود التفعيل لازم 13 حرف' };
+  const dur = c[0], expS = c.slice(1, 7), sig = c.slice(7);
+  if ('MDYX'.indexOf(dur) < 0) return { err: 'كود التفعيل غير صحيح' };
+  const payload = dur + expS;
+  if (actSig(deviceCode, payload) !== sig) return { err: 'الكود ده مش بتاع الجهاز ده' };
+  const exp = dur === 'X' ? 0 : actNumDec(expS);
+  if (dur !== 'X' && actNowMin() > exp) return { err: 'الكود منتهي' };
+  return { dur: dur, exp: exp };
+}
+function actPretty(code) {
+  const c = actClean(code);
+  return c.slice(0, 4) + '-' + c.slice(4, 8) + '-' + c.slice(8);
+}
+
+/* ---------------- تفعيل الجهاز: الجهاز والحالة والشاشة ---------------- */
+const ACT_STORE = 'ti_act_v1', ACT_DID = 'ti_did_v1';
+
+function actRandom(n) {
+  const a = new Uint8Array(n);
+  if (window.crypto && crypto.getRandomValues) { crypto.getRandomValues(a); }
+  else { for (let i = 0; i < n; i++) a[i] = Math.floor(Math.random() * 256); }
+  return a;
+}
+function deviceId() {
+  let v = null;
+  try { v = localStorage.getItem(ACT_DID); } catch (e) {}
+  if (!v) {
+    v = actB32(actRandom(10)).slice(0, 16);
+    try { localStorage.setItem(ACT_DID, v); } catch (e) {}
+  }
+  return v;
+}
+function deviceCode() { return actB32(actSha256(deviceId() + '|ti-device')).slice(0, 8); }
+function actStored() { try { return JSON.parse(localStorage.getItem(ACT_STORE) || 'null'); } catch (e) { return null; } }
+
+function actState() {
+  const a = actStored();
+  if (!a || !a.code) return { ok: false, reason: 'none' };
+  const p = actParse(a.code, deviceCode());
+  if (p.err) return { ok: false, reason: p.err.indexOf('منتهي') >= 0 ? 'expired' : 'bad' };
+  const seen = Number(a.seen || 0);
+  if (seen && Date.now() < seen - 3 * 86400000) return { ok: false, reason: 'clock' };
+  if (Date.now() > seen) {
+    a.seen = Date.now();
+    try { localStorage.setItem(ACT_STORE, JSON.stringify(a)); } catch (e) {}
+  }
+  return { ok: true, dur: p.dur, exp: p.exp };
+}
+function actSave(code) {
+  const p = actParse(code, deviceCode());
+  if (p.err) return p.err;
+  const a = { code: actClean(code), dur: p.dur, exp: p.exp, at: Date.now(), seen: Date.now() };
+  try { localStorage.setItem(ACT_STORE, JSON.stringify(a)); } catch (e) { return 'مش قادر أحفظ التفعيل على الجهاز'; }
+  return null;
+}
+function actWhen(exp) { return new Date(ACT_EPOCH + exp * ACT_MIN); }
+function actLabel() {
+  const s = actState();
+  if (!s.ok) return 'غير مفعّل';
+  if (s.dur === 'X') return 'مدى الحياة';
+  if (s.dur === 'M') return 'ينتهي ' + actWhen(s.exp).toLocaleString('ar-EG');
+  return 'ينتهي ' + actWhen(s.exp).toLocaleDateString('ar-EG');
+}
+function renderActivation() {
+  const code = deviceCode();
+  const shown = code.slice(0, 4) + '-' + code.slice(4);
+  const st = actState();
+  let msg = '';
+  if (st.reason === 'expired') msg = '<div class="err" style="margin-bottom:12px">الاشتراك انتهى. ابعت كود الجهاز اللي تحت للمورد وهو هيبعتلك كود جديد.</div>';
+  else if (st.reason === 'bad') msg = '<div class="err" style="margin-bottom:12px">التفعيل المحفوظ مش سليم. ادخل كود التفعيل تاني.</div>';
+  else if (st.reason === 'clock') msg = '<div class="err" style="margin-bottom:12px">تاريخ الجهاز اتغيّر. ظبط تاريخ الموبايل وحاول تاني.</div>';
+  $('#app').innerHTML = '<div class="auth"><div class="box">' +
+    '<img src="icons/icon-192.png" class="logo" alt="">' +
+    '<h1>تفعيل البرنامج</h1><div class="sub">خطوة واحدة قبل ما تبدأ</div>' +
+    '<div class="panel">' + msg +
+    '<p class="hint" style="margin:0 0 10px">ابعت كود الجهاز ده للمورد، وهو هيبعتلك كود التفعيل.</p>' +
+    '<div class="devcode">' + shown + '</div>' +
+    '<button class="btn btn-block mt12" data-act="copyDev">نسخ كود الجهاز</button>' +
+    '<form data-form="act" autocomplete="off" class="mt12">' +
+    '<div class="field"><label>كود التفعيل</label><input class="input" name="code" dir="ltr" style="text-align:center;letter-spacing:2px;font-family:monospace" placeholder="XXXX-XXXX-XXXXX" autocapitalize="characters" required></div>' +
+    '<div id="actErr"></div>' +
+    '<button class="btn btn-primary btn-block" type="submit">تفعيل</button></form>' +
+    '</div>' +
+    '<p class="hint center" style="margin-top:16px">البرنامج شغال بدون إنترنت، والتفعيل بيتم على الجهاز نفسه.</p>' +
+    '</div></div>';
+}
+FORMS.act = f => {
+  const d = Object.fromEntries(new FormData(f).entries());
+  const err = actSave(d.code);
+  if (err) { $('#actErr').innerHTML = '<div class="err">' + esc(err) + '</div>'; return; }
+  toast('تم تفعيل البرنامج', 'ok');
+  render();
+};
+ACT.copyDev = () => {
+  const t = deviceCode();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t).then(() => toast('اتنسخ كود الجهاز', 'ok')).catch(() => toast('كود الجهاز: ' + t, 'ok'));
+  } else { toast('كود الجهاز: ' + t, 'ok'); }
+};
+
 const SCREENS = {
   home, more, inventory, item, itemNew: itemForm, itemEdit: itemForm, compat,
   sell, checkout, invoice, sales, purchases, purchaseNew, purchase,
@@ -1685,6 +1894,8 @@ const SCREENS = {
   if (state && state.settings && state.settings.theme === 'dark') document.body.classList.add('dark');
   parseRoute();
   render();
+  setInterval(() => { if (!actState().ok) render(); }, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !actState().ok) render(); });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     const regSW = () => navigator.serviceWorker.register('sw.js').catch(() => {});
     if (document.readyState === 'complete') regSW(); else window.addEventListener('load', regSW);
